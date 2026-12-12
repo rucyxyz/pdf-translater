@@ -3,11 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>PDF 全文自動翻訳</title>
+<title>PDF 全文翻訳（OCR対応）</title>
 <style>
   :root {
     --bg:#f7f8fa; --card:#fff; --border:#e2e5ea; --accent:#2563eb;
-    --text:#1f2937; --muted:#6b7280; --danger:#dc2626;
+    --text:#1f2937; --muted:#6b7280; --danger:#dc2626; --ok:#059669;
   }
   * { box-sizing: border-box; }
   body {
@@ -28,6 +28,14 @@
   input[type="file"], select {
     width:100%; padding:12px; border:1px solid var(--border); border-radius:8px;
     background:#fff; font-size:1rem; color:var(--text);
+  }
+  .lbl {
+    display:block; font-size:.75rem; color:var(--muted);
+    margin-bottom:4px; font-weight:600;
+  }
+  .hint {
+    font-size:.8rem; color:var(--muted); text-align:center;
+    padding:0 8px 8px;
   }
 
   .row { display:flex; gap:8px; flex-wrap:wrap; }
@@ -73,8 +81,9 @@
 
   @media (min-width:640px) {
     h1 { font-size:1.5rem; margin-top:16px; }
-    .panel { flex-direction:row; align-items:center; flex-wrap:wrap; }
-    .panel .grow { flex:1 1 220px; }
+    .panel { flex-direction:row; align-items:flex-end; flex-wrap:wrap; }
+    .panel .grow { flex:1 1 200px; }
+    .panel > button { align-self:flex-end; }
     button { width:auto; }
     .acc-content { font-size:.92rem; max-height:65vh; }
   }
@@ -83,15 +92,42 @@
 <body>
 
 <div class="wrap">
-  <h1>PDF 全文自動翻訳</h1>
+  <h1>PDF 全文翻訳（OCR対応）</h1>
+
+  <div class="panel">
+    <div class="grow" style="flex:1 1 100%;">
+      <input type="file" id="pdfFile" accept="application/pdf">
+    </div>
+  </div>
 
   <div class="panel">
     <div class="grow">
-      <input type="file" id="pdfFile" accept="application/pdf">
+      <label class="lbl" for="mode">処理モード</label>
+      <select id="mode">
+        <option value="auto" selected>自動（テキスト優先→なければOCR）</option>
+        <option value="ocr">強制OCR（スキャンPDF向け）</option>
+        <option value="text">テキストのみ（OCRなし）</option>
+      </select>
     </div>
     <div class="grow">
-      <select id="targetLang" aria-label="翻訳先言語">
-        <option value="ja">日本語</option>
+      <label class="lbl" for="ocrLang">OCR言語（原稿）</label>
+      <select id="ocrLang">
+        <option value="eng" selected>英語</option>
+        <option value="jpn">日本語</option>
+        <option value="eng+jpn">英語＋日本語</option>
+        <option value="chi_sim">中国語（簡体）</option>
+        <option value="chi_tra">中国語（繁体）</option>
+        <option value="kor">韓国語</option>
+        <option value="fra">フランス語</option>
+        <option value="deu">ドイツ語</option>
+        <option value="spa">スペイン語</option>
+        <option value="rus">ロシア語</option>
+      </select>
+    </div>
+    <div class="grow">
+      <label class="lbl" for="targetLang">翻訳先言語</label>
+      <select id="targetLang">
+        <option value="ja" selected>日本語</option>
         <option value="en">英語</option>
         <option value="ko">韓国語</option>
         <option value="zh-CN">中国語（簡体）</option>
@@ -100,10 +136,15 @@
         <option value="es">スペイン語</option>
       </select>
     </div>
+  </div>
+
+  <div class="panel">
     <button id="translateBtn">翻訳開始</button>
     <button id="cancelBtn" class="danger" disabled>停止</button>
     <button id="downloadBtn" class="secondary" disabled>ダウンロード</button>
   </div>
+
+  <div class="hint">スキャンPDFはOCR処理のため時間がかかります。初回はOCR言語データ（日本語は約44MB）のダウンロードが発生します。</div>
 
   <div id="status"></div>
   <div id="subStatus"></div>
@@ -111,33 +152,36 @@
 
   <div class="accordion" id="accOriginal">
     <div class="acc-header" data-target="accOriginal">
-      <span>📄 原文</span><span class="arrow">▼</span>
+      <span>原文</span><span class="arrow">▼</span>
     </div>
     <div class="acc-body"><div class="acc-content" id="original"></div></div>
   </div>
 
   <div class="accordion" id="accTranslated">
     <div class="acc-header" data-target="accTranslated">
-      <span>🌐 翻訳</span><span class="arrow">▼</span>
+      <span>翻訳</span><span class="arrow">▼</span>
     </div>
     <div class="acc-body"><div class="acc-content" id="translated"></div></div>
   </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
 const pdfjsLib = window.pdfjsLib;
 pdfjsLib.GlobalWorkerOptions.workerSrc =
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
-/* 内部設定（速さ担当／UIには出しません） */
-const EXTRACT_PARALLEL   = 10;
+const EXTRACT_PARALLEL   = 6;
 const TRANSLATE_PARALLEL = 6;
+const OCR_PARALLEL       = 2;
 const PAGE_TEXT_LIMIT    = 1200;
 const MAX_RETRY          = 3;
 const UI_REFRESH_MS      = 1500;
+const MIN_TEXT_LEN       = 50;
+const OCR_RENDER_SCALE   = 2.5;
+const OCR_MAX_DIM        = 3000;
 
-/* DOM */
 const fileInput    = document.getElementById('pdfFile');
 const translateBtn = document.getElementById('translateBtn');
 const cancelBtn    = document.getElementById('cancelBtn');
@@ -148,11 +192,14 @@ const progressBar  = document.getElementById('progressBar');
 const originalEl   = document.getElementById('original');
 const translatedEl = document.getElementById('translated');
 const targetLang   = document.getElementById('targetLang');
+const ocrLang      = document.getElementById('ocrLang');
+const modeEl       = document.getElementById('mode');
 
 let translatedText = '';
 let cancelFlag = false;
+let ocrPoolPromise = null;
+let activeOcrPool = null;
 
-/* ============ アコーディオン ============ */
 document.querySelectorAll('.acc-header').forEach(header => {
   header.addEventListener('click', () => {
     const acc = document.getElementById(header.dataset.target);
@@ -167,6 +214,7 @@ document.querySelectorAll('.acc-header').forEach(header => {
     }
   });
 });
+
 function autoOpen(id) {
   const acc = document.getElementById(id);
   if (acc.classList.contains('open')) return;
@@ -174,7 +222,6 @@ function autoOpen(id) {
   acc.querySelector('.acc-body').style.maxHeight = 'none';
 }
 
-/* ============ ヘルパ ============ */
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function fmtEta(sec) {
@@ -192,7 +239,6 @@ function setProgress(p) {
   progressBar.style.width = Math.max(0, Math.min(100, p * 100)) + '%';
 }
 
-/* 並列実行（内部専用） */
 async function runPool(count, limit, worker) {
   let idx = 0;
   const runners = Array.from({ length: Math.min(limit, count) }, async () => {
@@ -206,7 +252,6 @@ async function runPool(count, limit, worker) {
   await Promise.all(runners);
 }
 
-/* 1ページ分のテキストを、長すぎる場合だけ複数に分ける */
 function splitForTranslation(text, maxLen) {
   if (text.length <= maxLen) return [text];
   const sentences = text.split(/(?<=[。．.!?！？\n])/);
@@ -225,7 +270,6 @@ function splitForTranslation(text, maxLen) {
   return out;
 }
 
-/* 翻訳API（1回分） */
 async function translateOnce(text, tl) {
   const url =
     'https://translate.googleapis.com/translate_a/single' +
@@ -236,11 +280,11 @@ async function translateOnce(text, tl) {
   return data[0].map(x => x[0]).join('');
 }
 
-/* ページ1つ分を翻訳（内部で分割されたら順に処理） */
 async function translatePage(text, tl) {
   const parts = splitForTranslation(text, PAGE_TEXT_LIMIT);
   const out = [];
   for (const p of parts) {
+    if (cancelFlag) break;
     let attempt = 0;
     while (true) {
       try { out.push(await translateOnce(p, tl)); break; }
@@ -254,7 +298,123 @@ async function translatePage(text, tl) {
   return out.join(' ');
 }
 
-/* ============ メイン処理 ============ */
+class OcrPool {
+  constructor(size, langs) {
+    this.size = size;
+    this.langs = langs;
+    this.workers = [];
+    this.waiters = [];
+    this.terminated = false;
+  }
+
+  async init() {
+    const tasks = [];
+    for (let i = 0; i < this.size; i++) {
+      tasks.push(
+        Tesseract.createWorker(this.langs, 1, { logger: () => {} })
+          .then(w => { this.workers.push(w); })
+      );
+    }
+    await Promise.all(tasks);
+  }
+
+  async acquire() {
+    if (this.terminated) throw new Error('OCRプールは終了しています');
+    if (this.workers.length > 0) return this.workers.pop();
+    return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }));
+  }
+
+  release(w) {
+    if (this.terminated) { w.terminate().catch(() => {}); return; }
+    const next = this.waiters.shift();
+    if (next) next.resolve(w);
+    else this.workers.push(w);
+  }
+
+  async terminate() {
+    this.terminated = true;
+    const all = this.workers.splice(0);
+    await Promise.all(all.map(w => w.terminate().catch(() => {})));
+    const ws = this.waiters.splice(0);
+    ws.forEach(w => w.reject(new Error('OCRプールは終了しています')));
+  }
+}
+
+function getOcrPool(langs) {
+  if (!ocrPoolPromise) {
+    ocrPoolPromise = (async () => {
+      statusEl.textContent = `OCRエンジン準備中...（言語: ${langs}）`;
+      subStatusEl.textContent = '初回は言語データのダウンロードに時間がかかります';
+      const pool = new OcrPool(OCR_PARALLEL, langs);
+      await pool.init();
+      activeOcrPool = pool;
+      statusEl.textContent = '';
+      subStatusEl.textContent = '';
+      return pool;
+    })();
+  }
+  return ocrPoolPromise;
+}
+
+async function renderPageToCanvas(page, baseScale = OCR_RENDER_SCALE) {
+  const vp0 = page.getViewport({ scale: 1 });
+  let scale = baseScale;
+  const w0 = vp0.width * scale;
+  const h0 = vp0.height * scale;
+  if (w0 > OCR_MAX_DIM || h0 > OCR_MAX_DIM) {
+    scale *= Math.min(OCR_MAX_DIM / w0, OCR_MAX_DIM / h0);
+  }
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  canvas.width  = Math.max(1, Math.floor(viewport.width));
+  canvas.height = Math.max(1, Math.floor(viewport.height));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport, background: 'white' }).promise;
+  return canvas;
+}
+
+async function extractPageText(pdf, pageNum, mode, langs) {
+  const page = await pdf.getPage(pageNum);
+  try {
+    let text = '';
+    let usedOcr = false;
+
+    if (mode !== 'ocr') {
+      try {
+        const content = await page.getTextContent();
+        text = content.items.map(it => it.str).join(' ');
+      } catch (_) { text = ''; }
+    }
+
+    const needOcr = (mode === 'ocr') ||
+      (mode === 'auto' && text.replace(/\s/g, '').length < MIN_TEXT_LEN);
+
+    if (needOcr && !cancelFlag) {
+      const pool = await getOcrPool(langs);
+      const worker = await pool.acquire();
+      try {
+        const canvas = await renderPageToCanvas(page);
+        try {
+          const { data } = await worker.recognize(canvas);
+          text = (data.text || '').trim();
+          usedOcr = true;
+        } finally {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      } finally {
+        pool.release(worker);
+      }
+    }
+
+    return { text: text + '\n\n', usedOcr };
+  } finally {
+    page.cleanup();
+  }
+}
+
 translateBtn.addEventListener('click', async () => {
   const file = fileInput.files[0];
   if (!file) return alert('PDFファイルを選択してください');
@@ -270,6 +430,8 @@ translateBtn.addEventListener('click', async () => {
   statusEl.textContent = 'PDFを読み込んでいます...';
   subStatusEl.textContent = '';
 
+  const mode = modeEl.value;
+  const langs = ocrLang.value;
   const t0 = performance.now();
 
   try {
@@ -277,36 +439,48 @@ translateBtn.addEventListener('click', async () => {
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
     const totalPages = pdf.numPages;
 
-    /* --- 1. 全ページのテキストを並列で抜き出す --- */
     const pageTexts = new Array(totalPages);
     let extracted = 0;
+    let ocrCount = 0;
     const extractStart = performance.now();
 
     await runPool(totalPages, EXTRACT_PARALLEL, async (i) => {
-      const page = await pdf.getPage(i + 1);
-      const content = await page.getTextContent();
-      pageTexts[i] = content.items.map(it => it.str).join(' ') + '\n\n';
-      page.cleanup();
+      const result = await extractPageText(pdf, i + 1, mode, langs);
+      pageTexts[i] = result.text;
+      if (result.usedOcr) ocrCount++;
       extracted++;
+
       const elapsed = (performance.now() - extractStart) / 1000;
-      const eta = (totalPages - extracted) / (extracted / elapsed);
-      statusEl.textContent = `読み込み中 ${extracted}/${totalPages}ページ 残り時間 ${fmtEta(eta)}`;
+      const eta = extracted > 0 ? (totalPages - extracted) / (extracted / elapsed) : Infinity;
+      const suffix = ocrCount > 0 ? ` / OCR ${ocrCount}ページ` : '';
+      statusEl.textContent =
+        `読み込み中 ${extracted}/${totalPages}ページ${suffix} 残り時間 ${fmtEta(eta)}`;
       setProgress((extracted / totalPages) * 0.2);
     });
 
-    if (cancelFlag) throw new Error('停止しました');
+    if (cancelFlag) throw new Error('__CANCELLED__');
 
     const fullText = pageTexts.join('');
     originalEl.textContent = fullText;
     setProgress(0.2);
 
-    /* --- 2. ページごとに翻訳 --- */
+    if (mode === 'text' && fullText.replace(/\s/g, '').length === 0) {
+      statusEl.textContent = 'テキストが抽出できませんでした（スキャンPDFの可能性）';
+      subStatusEl.textContent = 'モードを「自動」か「強制OCR」に変更してください';
+      return;
+    }
+
     const results = new Array(totalPages);
     let done = 0;
     const transStart = performance.now();
     let lastUi = 0;
 
     await runPool(totalPages, TRANSLATE_PARALLEL, async (i) => {
+      if (!pageTexts[i] || !pageTexts[i].trim()) {
+        results[i] = '';
+        done++;
+        return;
+      }
       results[i] = await translatePage(pageTexts[i], targetLang.value);
       done++;
 
@@ -319,14 +493,12 @@ translateBtn.addEventListener('click', async () => {
         statusEl.textContent = `翻訳中 ${done}/${totalPages}ページ 残り時間 ${fmtEta(eta)}`;
         subStatusEl.textContent = `経過 ${fmtEta(elapsed)}`;
         setProgress(0.2 + (done / totalPages) * 0.8);
-        // 途中経過を末尾だけ表示（負荷軽減）
         const preview = results.filter(Boolean).join(' ');
         translatedEl.textContent = preview.length > 20000
           ? '…' + preview.slice(-20000) : preview;
       }
     });
 
-    /* --- 3. 完了 --- */
     translatedText = results.filter(Boolean).join(' ');
     translatedEl.textContent = translatedText;
 
@@ -335,26 +507,42 @@ translateBtn.addEventListener('click', async () => {
       statusEl.textContent = `停止しました（${done}/${totalPages}ページまで翻訳済み）`;
       subStatusEl.textContent = `経過 ${fmtEta(totalElapsed)}`;
     } else {
-      statusEl.textContent = `完了（${totalPages}ページ・所要時間 ${fmtEta(totalElapsed)}）`;
+      const ocrInfo = ocrCount > 0 ? `・OCR ${ocrCount}ページ` : '';
+      statusEl.textContent =
+        `完了（${totalPages}ページ${ocrInfo}・所要時間 ${fmtEta(totalElapsed)}）`;
       subStatusEl.textContent = `${translatedText.length.toLocaleString()}文字`;
       setProgress(1);
       autoOpen('accTranslated');
     }
-    downloadBtn.disabled = !translatedText;
   } catch (err) {
-    console.error(err);
-    statusEl.textContent = 'エラー: ' + err.message;
-    subStatusEl.textContent = '';
+    if (cancelFlag || err.message === '__CANCELLED__') {
+      statusEl.textContent = '停止しました';
+      subStatusEl.textContent = '';
+    } else {
+      console.error(err);
+      statusEl.textContent = 'エラー: ' + err.message;
+      subStatusEl.textContent = '';
+    }
   } finally {
+    if (activeOcrPool) {
+      try { await activeOcrPool.terminate(); } catch (_) {}
+      activeOcrPool = null;
+    }
+    ocrPoolPromise = null;
+
     translateBtn.disabled = false;
     cancelBtn.disabled = true;
+    downloadBtn.disabled = !translatedText;
   }
 });
 
-cancelBtn.addEventListener('click', () => {
+cancelBtn.addEventListener('click', async () => {
   cancelFlag = true;
   cancelBtn.disabled = true;
-  subStatusEl.textContent = '停止しています...（実行中の処理の完了を待っています）';
+  subStatusEl.textContent = '停止しています...';
+  if (activeOcrPool) {
+    try { await activeOcrPool.terminate(); } catch (_) {}
+  }
 });
 
 downloadBtn.addEventListener('click', () => {
