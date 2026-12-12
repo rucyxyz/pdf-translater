@@ -104,13 +104,13 @@
     <div class="grow">
       <label class="lbl" for="mode">処理モード</label>
       <select id="mode">
-        <option value="auto" selected>自動（テキスト優先→なければOCR）</option>
-        <option value="ocr">強制OCR（スキャンPDF向け）</option>
-        <option value="text">テキストのみ（OCRなし）</option>
+        <option value="auto" selected>自動</option>
+        <option value="ocr">強制OCR</option>
+        <option value="text">テキストのみ</option>
       </select>
     </div>
     <div class="grow">
-      <label class="lbl" for="ocrLang">OCR言語（原稿）</label>
+      <label class="lbl" for="ocrLang">原稿</label>
       <select id="ocrLang">
         <option value="eng" selected>英語</option>
         <option value="jpn">日本語</option>
@@ -143,8 +143,6 @@
     <button id="cancelBtn" class="danger" disabled>停止</button>
     <button id="downloadBtn" class="secondary" disabled>ダウンロード</button>
   </div>
-
-  <div class="hint">スキャンPDFはOCR処理のため時間がかかります。初回はOCR言語データ（日本語は約44MB）のダウンロードが発生します。</div>
 
   <div id="status"></div>
   <div id="subStatus"></div>
